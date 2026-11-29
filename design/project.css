@@ -125,3 +125,7 @@
 .pm-warn { color: var(--bad-text); font-weight: 600; }
 .project-mode-note { font-size: var(--fs-sm); color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 0.4em; align-items: center; }
 .character-card--custom .aia-card__kind::after { content: 'Project'; margin-left: 0.5em; font-family: var(--font-mono); font-size: 0.7em; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.8; }
+
+/* Community showcase (showcase.html) */
+.sc-intro { display: block; line-height: 1.5; }
+.sc-filter[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }

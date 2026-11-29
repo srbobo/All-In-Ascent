@@ -98,7 +98,7 @@
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: JSON.stringify(submission) });
       const body = await res.json().catch(() => ({}));
-      return res.ok ? { ok: true, id: body.id } : { ok: false, error: body.error || `HTTP ${res.status}` };
+      return res.ok ? { ok: true, id: body.id, issue: body.issue || null } : { ok: false, error: body.error || `HTTP ${res.status}` };
     } catch (e) {
       return { ok: false, error: e && e.message ? e.message : 'network error' };
     }

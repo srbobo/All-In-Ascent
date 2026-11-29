@@ -1,0 +1,81 @@
+# Community showcase: publish an approved submission.
+#
+# Players' workshop submissions arrive as issues labelled `submission`
+# (party/submissions.js files them). When the designer adds the
+# `showcase-approved` label, this job reads the card from the issue, checks it
+# against the current rules engine (engine/build-showcase.js --publish), writes
+# showcase/<kind>/<id>.json plus the regenerated showcase/index.js on a branch
+# and opens a pull request that closes the issue when merged. If the card
+# cannot be published it comments why on the issue and removes the label.
+#
+# Only people who can label issues (triage access or more) can trigger it. The
+# issue body is untrusted: it only ever reaches the Node script through a file,
+# never a shell command line.
+#
+# Repository setting needed once: Settings → Actions → General → Workflow
+# permissions → "Allow GitHub Actions to create and approve pull requests".
+name: Showcase
+
+on:
+  issues:
+    types: [labeled]
+
+concurrency:
+  group: showcase
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event.label.name == 'showcase-approved'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Write the card into showcase/
+        id: publish
+        run: |
+          printf '%s' "$ISSUE_BODY" > "$RUNNER_TEMP/issue-body.md"
+          node engine/build-showcase.js --publish --issue="$ISSUE" --body-file="$RUNNER_TEMP/issue-body.md"
+          node engine/build-showcase.js --check
+
+      - name: Open the pull request
+        env:
+          CARD_NAME: ${{ steps.publish.outputs.name }}
+          CARD_KIND: ${{ steps.publish.outputs.kind }}
+        run: |
+          branch="showcase/issue-$ISSUE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$branch"
+          git add -A showcase
+          git commit -m "Showcase: add $CARD_KIND \"$CARD_NAME\" (#$ISSUE)"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$branch" --base "${{ github.event.repository.default_branch }}" \
+              --title "Showcase: $CARD_KIND \"$CARD_NAME\"" \
+              --body "Adds the $CARD_KIND from #$ISSUE to the community showcase (showcase/). Merging publishes it on the site at the next deploy.
+
+          Closes #$ISSUE"
+          fi
+          gh issue comment "$ISSUE" --body "Approved. The pull request that adds it to the showcase is on branch \`$branch\`; merging it closes this issue."
+
+      - name: Report a card that could not be published
+        if: failure()
+        env:
+          REASON: ${{ steps.publish.outputs.error }}
+        run: |
+          gh issue comment "$ISSUE" --body "This card could not be published: ${REASON:-see the Showcase workflow run log}. Edit the card definition in the issue and add the label again."
+          gh issue edit "$ISSUE" --remove-label showcase-approved

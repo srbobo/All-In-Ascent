@@ -31,6 +31,8 @@ const outPath = join(here, 'engine.browser.js');
 const MODULES = [
   'rng.js', 'telemetry.js', 'version.js', 'content.js', 'helpers.js', 'state.js', 'engine.js', 'stats.js',
   'match-record.js', 'replay-record.js',
+  // The community showcase (showcase.js): showcase.html reads its index and card summaries.
+  'showcase.js',
   // The CPU opponents (cpu.js): local play runs the same bot as online play.
   'observe.js', 'planner-model.js', 'planner-weights.js', 'value-model.js', 'value-weights.js', 'planner.js', 'cpu.js',
   // Player profiles and ratings (player-profile.js): the Adaptive CPU plays at the player's rating.

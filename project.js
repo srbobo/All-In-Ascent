@@ -326,13 +326,15 @@
     const status = $('compileStatus');
     status.className = `pm-status ${compiled.ok ? 'is-ok' : 'is-bad'}`;
     status.innerHTML = compiled.ok
-      ? `${icon('check')} <b>Ready to play.</b> This card works in your local games exactly as its text says.`
+      ? `${icon('check')} <b>Ready to play.</b> This card works in your local and online games exactly as its text says.`
       : `${icon('cross')} <b>${compiled.errors.length} thing${compiled.errors.length === 1 ? '' : 's'} to fix</b> before it can be played or sent for review:<ul>${compiled.errors.map(e => `<li title="${esc(e.path.replace(/^(character|route|gear)\./, ''))}">${esc(e.message)}</li>`).join('')}</ul>`;
     $('submitBtn').disabled = !compiled.ok;
     $('deleteBtn').hidden = !editing.workshopId;
     const note = $('editorNote');
     const card = editing.workshopId ? AscentWorkshop.get(editing.kind, editing.workshopId) : null;
-    note.textContent = card && card.submittedAt ? `Submitted for review on ${new Date(card.submittedAt).toLocaleDateString()}${card.submissionId ? ` (${card.submissionId})` : ''}.` : '';
+    note.innerHTML = card && card.submittedAt
+      ? `Submitted for review on ${esc(new Date(card.submittedAt).toLocaleDateString())}${card.issueUrl ? ` · <a href="${esc(card.issueUrl)}" target="_blank" rel="noopener">follow the review on GitHub</a>` : card.submissionId ? ` (${esc(card.submissionId)})` : ''}.`
+      : card && card.showcaseOf ? 'From the community showcase. Your changes stay in your workshop.' : '';
     // Rule texts update in place as values change.
     for (const el of document.querySelectorAll('[data-rule-text]')) {
       const i = Number(el.dataset.ruleText);
@@ -451,7 +453,7 @@
   function save() {
     if (!editing) return null;
     const existing = editing.workshopId ? AscentWorkshop.get(editing.kind, editing.workshopId) : null;
-    const keep = existing ? { submittedAt: existing.submittedAt, submissionId: existing.submissionId } : {};
+    const keep = existing ? { submittedAt: existing.submittedAt, submissionId: existing.submissionId, issueUrl: existing.issueUrl, showcaseOf: existing.showcaseOf } : {};
     const saved = AscentWorkshop.save(editing.kind, { ...keep, ...editing.def, workshopId: editing.workshopId || undefined });
     editing.workshopId = saved.workshopId;
     dirty = false;
@@ -510,12 +512,28 @@
     if (!editing) return;
     const saved = save();
     const sub = AscentWorkshop.submission(editing.kind, saved, { author: $('submitAuthor').value.trim(), note: $('submitNote').value.trim() });
+    // A card sent again keeps its submission id, so its review (and its
+    // GitHub issue) is updated rather than started over.
+    if (saved.submissionId) sub.id = saved.submissionId;
     $('submitSend').disabled = true;
     $('submitResult').textContent = 'Sending…';
     const res = await AscentTelemetry.sendSubmission(sub);
     if (res.ok) {
-      AscentWorkshop.save(editing.kind, { ...saved, submittedAt: sub.submittedAt, submissionId: res.id });
-      $('submitResult').textContent = `Sent for review (${res.id}). Thank you!`;
+      const issueUrl = res.issue && /^https:\/\/github\.com\//.test(res.issue.url) ? res.issue.url : null;
+      AscentWorkshop.save(editing.kind, { ...saved, submittedAt: sub.submittedAt, submissionId: res.id, issueUrl: issueUrl || saved.issueUrl });
+      const result = $('submitResult');
+      result.textContent = 'Sent for review. Thank you! ';
+      if (issueUrl) {
+        const a = document.createElement('a');
+        a.href = issueUrl;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.textContent = `Follow it on GitHub (#${res.issue.number})`;
+        a.dataset.testid = 'issue-link';
+        result.appendChild(a);
+      } else {
+        result.append(`(${res.id})`);
+      }
       renderWorkshop();
       refresh();
     } else {
@@ -584,8 +602,8 @@
     $('flagNote').classList.toggle('is-off', !on);
     $('flagNote').querySelector('b').textContent = on ? 'Project Mode is on for this browser.' : 'Project Mode is off for this browser.';
     $('flagHelp').textContent = on
-      ? 'Finished cards in your workshop join every local game you start from the setup screen.'
-      : 'Switch it on to play your workshop cards in local games. You can still build cards and send them for review.';
+      ? 'Finished cards in your workshop join every local game you start, and come with you to online tables.'
+      : 'Switch it on to play your workshop cards in local and online games. You can still build cards and send them for review.';
     $('playLink').href = on ? 'index.html' : 'index.html?projectMode=on';
   }
 

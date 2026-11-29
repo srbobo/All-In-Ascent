@@ -122,6 +122,7 @@
           <dt>Sent</dt><dd>${sub.submittedAt ? esc(new Date(sub.submittedAt).toLocaleString()) : '—'} · engine ${esc(sub.engineVersion)}</dd>
           <dt>Note</dt><dd>${esc(sub.note || '—')}</dd>
           <dt>Id</dt><dd><code>${esc(sub.id)}</code></dd>
+          ${sub.issue && /^https:\/\/github\.com\//.test(sub.issue.url) ? `<dt>Issue</dt><dd><a href="${esc(sub.issue.url)}" target="_blank" rel="noopener">#${esc(sub.issue.number)} on GitHub</a></dd>` : ''}
         </dl>
         <p class="rv-rules">${esc(rulesText(sub))}</p>
         <div class="rv-actions">

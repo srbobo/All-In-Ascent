@@ -28,7 +28,7 @@ const TYPES = {
 
 const PARTIES = {
   telemetry: { Room: TelemetryRoom(TestServer), env: { TELEMETRY_ADMIN_TOKEN: 'e2e-admin' }, storage: createMemoryStorage(), rooms: new Map() },
-  submissions: { Room: SubmissionsRoom(TestServer), env: { SUBMISSIONS_ADMIN_TOKEN: 'e2e-admin' }, storage: createMemoryStorage(), rooms: new Map() },
+  submissions: { Room: SubmissionsRoom(TestServer), env: { SUBMISSIONS_ADMIN_TOKEN: 'e2e-admin', SUBMISSIONS_PER_HOUR: '1000' }, storage: createMemoryStorage(), rooms: new Map() },
 };
 function partyRoom(party, id) {
   const p = PARTIES[party];

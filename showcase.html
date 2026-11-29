@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Community Showcase · All In Ascent</title>
+<meta name="description" content="Climbers, routes and gear made by All In Ascent players, approved by the designer and ready to play.">
+<meta name="theme-color" content="#2a1d12">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,700;12..96,800&family=Hanken+Grotesk:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Geist+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="design/tokens.css">
+<link rel="stylesheet" href="design/surfaces.css">
+<link rel="stylesheet" href="design/components.css">
+<link rel="stylesheet" href="design/board.css">
+<link rel="stylesheet" href="design/project.css">
+</head>
+<body class="project-page">
+<a class="skip-link" href="#main">Skip to the cards</a>
+
+<header class="site-header wall wall--night">
+  <div class="brand">
+    <h1>Community <em>showcase.</em></h1>
+    <p class="eyebrow subtitle">All In Ascent · Climbers, routes and gear made by players</p>
+  </div>
+  <nav class="site-nav" aria-label="Game resources">
+    <a class="btn btn--ghost btn--sm" href="index.html">◂ Back to the game</a>
+    <a class="btn btn--ghost btn--sm" href="online.html">Play online</a>
+    <a class="btn btn--ghost btn--sm" href="project.html">Build your own</a>
+  </nav>
+  <div class="hero-tape-row" aria-hidden="true">
+    <span class="tape tape--coral">Player-made</span>
+    <span class="tape tape--teal">Designer-approved</span>
+    <span class="tape tape--marigold">Local &amp; online</span>
+  </div>
+</header>
+
+<main id="main" tabindex="-1" class="pm-main">
+  <p class="pm-flag paper sc-intro">
+    Every card here was built by a player in the <a href="project.html">Project Mode workshop</a> and approved by the designer.
+    Add one to your workshop and it joins the games you start on this device, and comes with you to online tables.
+  </p>
+  <div class="rv-toolbar paper" role="group" aria-label="Show">
+    <button class="btn btn--ghost btn--sm sc-filter" type="button" data-kind="all" aria-pressed="true">All</button>
+    <button class="btn btn--ghost btn--sm sc-filter" type="button" data-kind="character" aria-pressed="false">Climbers</button>
+    <button class="btn btn--ghost btn--sm sc-filter" type="button" data-kind="route" aria-pressed="false">Routes</button>
+    <button class="btn btn--ghost btn--sm sc-filter" type="button" data-kind="gear" aria-pressed="false">Gear</button>
+    <span class="count" id="count" data-testid="count"></span>
+  </div>
+  <div id="banner" aria-live="polite"></div>
+  <div class="rv-grid" id="cards"></div>
+  <p class="rv-empty paper" id="empty" hidden>No cards here yet. <a href="project.html">Build one in the workshop</a> and submit it: approved cards appear here for everyone.</p>
+</main>
+
+<footer class="site-footer">
+  <p class="site-footer__version">Rules engine <span id="engineVersion" data-testid="engine-version">v—</span></p>
+  <p>Cards are credited to the name their makers gave. Your workshop stays in this browser.</p>
+</footer>
+
+<script src="game.js"></script>
+<script src="design/icons.js"></script>
+<script src="design/card-art.js"></script>
+<script src="design/cards.js"></script>
+<script src="design/a11y.js"></script>
+<script src="flags.js"></script>
+<script src="project-store.js"></script>
+<script src="engine/engine.browser.js"></script>
+<script src="showcase/index.js"></script>
+<script src="showcase.js"></script>
+</body>
+</html>

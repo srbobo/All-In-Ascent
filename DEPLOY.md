@@ -184,6 +184,53 @@ curl -X PATCH "https://all-in-ascent.YOUR-SUBDOMAIN.workers.dev/parties/submissi
 curl -X DELETE "https://all-in-ascent.YOUR-SUBDOMAIN.workers.dev/parties/submissions/global?id=<id>&token=ADMIN_TOKEN"
 ```
 
+### Community showcase (GitHub review)
+
+Submissions are also filed as **GitHub issues**, so the review happens in the
+open and approved cards are published on `showcase.html`:
+
+1. A player submits a card → the `submissions` party stores it and opens an
+   issue labelled `submission` on the repository (title, a readable summary,
+   and the card as JSON). Resending the same card updates its open issue.
+   Each address may send 10 new submissions an hour (`SUBMISSIONS_PER_HOUR`).
+2. You review the issue. You may correct the JSON in the issue first. To turn
+   it down, close the issue.
+3. To approve it, add the `showcase-approved` label. The **Showcase** workflow
+   (`.github/workflows/showcase.yml`) checks the card against the current
+   rules engine (`engine/build-showcase.js --publish`), writes
+   `showcase/<characters|routes|gear>/<id>.json` and the regenerated
+   `showcase/index.js` to branch `showcase/issue-<n>`, and opens a pull request
+   that closes the issue. If the card can't be published (it no longer
+   compiles, or its name is taken), it comments why and removes the label.
+4. Merge the pull request and deploy (`npm run online:deploy`): the card is on
+   `showcase.html`, where anyone can add it to their workshop and play it
+   locally or bring it to an online table.
+
+One-time setup:
+
+```bash
+# A fine-grained personal access token: Repository access → only this repo;
+# Permissions → Issues: Read and write. Nothing else.
+npx wrangler secret put GITHUB_ISSUES_TOKEN
+# Optional: another repository than srbobo/All-In-Ascent (owner/name).
+npx wrangler secret put GITHUB_REPO
+
+# The two labels the flow uses.
+gh label create submission --color 1d76db --description "A player-made card waiting for review"
+gh label create showcase-approved --color 0e8a16 --description "Publish this card to the community showcase"
+```
+
+And in the repository's Settings → Actions → General → Workflow permissions,
+tick **Allow GitHub Actions to create and approve pull requests**. Pull
+requests opened by the workflow do not start the CI workflow on their own
+(GitHub's rule for its built-in token); the Showcase job has already run
+`build-showcase.js --check`, and you can close and reopen the pull request
+to run CI anyway.
+
+Without `GITHUB_ISSUES_TOKEN` submissions only reach the `review.html` queue,
+as before. `npm test` runs `build-showcase.js --check`, so a rule change that
+breaks a published card fails the build.
+
 Bot-simulated data, for a dashboard to look at before real players arrive
 (recorded with mode `sim`, so the Mode filter separates it):
 

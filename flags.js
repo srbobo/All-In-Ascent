@@ -10,7 +10,7 @@
 //
 // Flags:
 //   projectMode  Project Mode — build your own climbers, route cards and gear
-//                (project.html) and play them in local games.
+//                (project.html) and play them in local and online games.
 
 (function () {
   const STORAGE_KEY = 'all-in-ascent.flags';

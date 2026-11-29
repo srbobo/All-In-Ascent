@@ -692,6 +692,62 @@ export function compileContentPack(raw) {
   return { ok: errors.length === 0, errors, value: errors.length ? null : pack };
 }
 
+// Several workshops as one pack, for a table where each player brings their
+// own cards (online play: party/game.js `share_content`). `entries` is
+// [{ owner, pack }] in seat order, each pack raw as createGame takes it.
+//
+// A card identical to one already at the table (two players who added the
+// same showcase climber) is kept once. A different card under a name the
+// table already has, a card past the pack limits, or a workshop that does not
+// compile is left out and reported. Returns:
+//   { pack:    raw pack (lists) of every card kept — createGame({ content }),
+//     cards:   [{ kind, key, name, owner }] in the order kept,
+//     dropped: [{ owner, kind, name, reason }] }
+// Identity: a climber's key, a route's wall + name, a gear card's name.
+export function mergeContentPacks(entries) {
+  const pack = { schema: CONTENT_SCHEMA, characters: [], routes: [], gear: [] };
+  const cards = [];
+  const dropped = [];
+  const seen = new Map(); // `${kind}:${id}` → JSON of the compiled card
+  const lists = { character: pack.characters, route: pack.routes, gear: pack.gear };
+  const limit = { character: LIMITS.charactersPerPack, route: LIMITS.routesPerPack, gear: LIMITS.gearPerPack };
+  const compilers = { character: compileCharacter, route: compileRoute, gear: compileGear };
+  const identity = { character: v => v.key, route: v => `${v.area}:${v.name}`, gear: v => v.name };
+  for (const { owner = null, pack: raw } of entries || []) {
+    if (!raw) continue;
+    const whole = compileContentPack(raw);
+    if (!whole.ok) {
+      dropped.push({ owner, kind: 'pack', name: null, reason: `workshop left out: ${whole.errors[0].message}` });
+      continue;
+    }
+    const byKind = {
+      character: Array.isArray(raw.characters) ? raw.characters : Object.values(raw.characters || {}),
+      route: Array.isArray(raw.routes) ? raw.routes
+        : AREAS.flatMap(a => ((raw.routes || {})[a] || []).map(r => ({ ...r, area: r.area || a }))),
+      gear: Array.isArray(raw.gear) ? raw.gear : Object.values(raw.gear || {}),
+    };
+    for (const kind of CONTENT_KINDS) {
+      for (const def of byKind[kind]) {
+        const value = compilers[kind](def).value;
+        const id = `${kind}:${identity[kind](value)}`;
+        const sig = JSON.stringify(value);
+        if (seen.has(id)) {
+          if (seen.get(id) !== sig) dropped.push({ owner, kind, name: value.name, reason: `another player brought a different "${value.name}"` });
+          continue;
+        }
+        if (lists[kind].length >= limit[kind]) {
+          dropped.push({ owner, kind, name: value.name, reason: `the table already has ${limit[kind]} workshop ${kind === 'character' ? 'climbers' : kind === 'route' ? 'routes' : 'gear cards'}` });
+          continue;
+        }
+        seen.set(id, sig);
+        lists[kind].push(def);
+        cards.push({ kind, key: kind === 'character' ? value.key : null, name: value.name, owner });
+      }
+    }
+  }
+  return { pack, cards, dropped };
+}
+
 // =============================================================================
 // LOOKUPS — the printed deck plus a pack's additions
 // =============================================================================

@@ -136,6 +136,7 @@ For playability in digital format:
 - `online-mode.js`, `online.html`, `backend.js`, `party/` - Online play: browser client and the PartyServer Worker on Cloudflare (`party/server.js`, configured by `wrangler.jsonc`; see DEPLOY.md)
 - `dashboard.html`, `dashboard.js`, `telemetry-client.js`, `party/telemetry.js` - Designer telemetry: anonymous match records of finished games and the dashboard that reads them (see DEPLOY.md)
 - `project.html`, `project.js`, `project-store.js`, `engine/content.js`, `review.html`, `review.js`, `party/submissions.js`, `flags.js` - Project Mode (feature flag): the workshop where players build climbers, route cards and gear from rule elements, the review queue for submitted cards, and the feature flags
+- `showcase.html`, `showcase.js`, `showcase/`, `engine/showcase.js`, `engine/build-showcase.js`, `.github/workflows/showcase.yml` - the community showcase: submissions become GitHub issues, the `showcase-approved` label publishes a card to `showcase/`, and the page lists every approved card to add to a workshop (setup: DEPLOY.md → Community showcase)
 - `sim/`, `analysis/` - Bot playtests and balance reports
 - `tests/e2e/` - Browser end-to-end tests
 
@@ -161,8 +162,9 @@ That regenerates `engine/data.js` (data for Node) and
 ### Project Mode (feature flag)
 
 Project Mode lets players build their own **climbers, route cards and gear
-cards** and play them in local games. It is off by default and switched per
-browser:
+cards** and play them in local and online games (online, each player brings
+their own workshop to the table and the room merges them). It is off by
+default and switched per browser:
 
 ```bash
 # open the game with the flag on (remembered in that browser), or off
