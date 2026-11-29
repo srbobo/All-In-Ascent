@@ -157,6 +157,9 @@ export default [
         setGameState: 'readonly',
         getLocalSeats: 'readonly',
         restAction: 'readonly',
+        // game.js's local-CPU timer, which cpu-play.spec.js restarts.
+        cpuTimer: 'writable',
+        maybeRunCpu: 'readonly',
         AscentProject: 'readonly',
       },
     },
