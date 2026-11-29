@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Project Mode · All In Ascent</title>
-<meta name="description" content="Project Mode: build your own climbers, route cards and gear for All In Ascent, play them locally and submit them for review.">
+<meta name="description" content="Project Mode: build your own climbers, route cards and gear for All In Ascent, play them locally or online and submit them for review.">
 <meta name="theme-color" content="#2a1d12">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,6 +25,7 @@
   </div>
   <nav class="site-nav" aria-label="Game resources">
     <a class="btn btn--ghost btn--sm" href="index.html">◂ Back to the game</a>
+    <a class="btn btn--ghost btn--sm" href="showcase.html">Community showcase</a>
     <a class="btn btn--ghost btn--sm" href="cards.html" target="_blank" rel="noopener">The deck<span class="sr-only"> (opens in a new tab)</span></a>
     <a class="btn btn--ghost btn--sm" href="RULEBOOK.html" target="_blank" rel="noopener">Rulebook<span class="sr-only"> (opens in a new tab)</span></a>
   </nav>
@@ -39,7 +40,7 @@
 <main id="main" tabindex="-1" class="pm-main">
   <p class="pm-flag paper" id="flagNote">
     <label><input type="checkbox" id="flagToggle"> <b>Project Mode is on for this browser.</b></label>
-    <span id="flagHelp">Finished cards in your workshop join every local game you start from the setup screen.</span>
+    <span id="flagHelp">Finished cards in your workshop join every local game you start, and come with you to online tables.</span>
   </p>
 
   <div class="pm-layout">
@@ -84,8 +85,8 @@
       <ol>
         <li>Start a card and set its numbers: a climber's stats and growth, a route's requirements and dice, a gear card's price.</li>
         <li>Give climbers and gear <b>rules</b>: pick conditions (<i>on Overhang routes</i>, <i>when the route needs under 30 Strength</i>, <i>at Level 3 or more</i>…) and effects (<i>+5 Strength</i>, <i>the climb costs −1 Time</i>, <i>roll an extra buff die</i>…). Add, remove and reorder them freely.</li>
-        <li>The game <b>checks your card</b> as you type and tells you what to fix. A finished card plays in your local games exactly as its text says.</li>
-        <li>Happy with it? <b>Submit it for review</b> and the designer sees it in the review queue.</li>
+        <li>The game <b>checks your card</b> as you type and tells you what to fix. A finished card plays in your local and online games exactly as its text says.</li>
+        <li>Happy with it? <b>Submit it for review.</b> The designer reviews it in the open on GitHub, and approved cards join the <a href="showcase.html">community showcase</a> for everyone to play.</li>
       </ol>
     </section>
   </div>
@@ -93,7 +94,7 @@
 
 <footer class="site-footer">
   <p class="site-footer__version">Rules engine <span id="engineVersion" data-testid="engine-version">v—</span></p>
-  <p>Submitted cards are sent with the name and note you give and nothing else.</p>
+  <p>Submitted cards are sent with the name and note you give and nothing else, and are posted publicly for review.</p>
 </footer>
 
 <div class="modal" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" data-close-button="confirmNo">
@@ -114,6 +115,7 @@
       <label class="pm-field"><span>Your name or handle <small>(optional)</small></span><input type="text" id="submitAuthor" maxlength="40"></label>
       <label class="pm-field"><span>A note for the designer <small>(optional)</small></span><textarea id="submitNote" maxlength="500" rows="4"></textarea></label>
     </div>
+    <p class="pm-note" id="submitConsent">Your card, name and note are posted publicly as an issue on the game's GitHub repository for review. By sending it you agree that, if approved, it may be published in the community showcase on the All In Ascent site and played by anyone, credited to the name you give.</p>
     <p class="pm-note" id="submitResult" role="status" aria-live="polite"></p>
     <div class="action-buttons">
       <button class="btn btn--ghost" type="button" id="submitCancel">Cancel</button>

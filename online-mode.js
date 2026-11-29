@@ -9,9 +9,12 @@
 //
 // Architecture:
 //   - Connects via the vendored partysocket (same lib online.html uses).
-//   - On 'welcome' captures host status + character list.
-//   - On 'lobby' renders the room lobby (seats, character pick, host
-//     controls).
+//   - On 'welcome' captures host status + character list, and shares this
+//     browser's Project Mode workshop (project-store.js contentPack, the pack
+//     local play uses) with the room when the projectMode flag is on.
+//   - On 'lobby' renders the room lobby (seats, character pick — the printed
+//     climbers plus every workshop climber at the table — the table's
+//     workshop cards, host controls).
 //   - On 'state' (phase = in_progress | completed) hands the server's engine
 //     state to game.js (window.setGameState) and calls renderGameBoard().
 //     Local play renders the same engine state shape, so no adapting is needed.
@@ -34,6 +37,7 @@
     seats: [],
     me: { id: null, username: null, isHost: false },
     characters: [],
+    workshop: { cards: [], dropped: [] },
     phase: 'init',
     selectedCharacterKey: null,
     sendAction: null, // populated below
@@ -106,11 +110,14 @@
         // Our rating (profile kept in this browser) so an Adaptive CPU can
         // play at it. Only the number leaves the browser.
         if (window.AscentProfile) send({ type: 'set_rating', rating: window.AscentProfile.load().rating });
+        shareWorkshop();
         break;
 
       case 'lobby':
         OnlineMode.phase = msg.phase;
         OnlineMode.seats = msg.seats || [];
+        if (Array.isArray(msg.characters)) OnlineMode.characters = msg.characters;
+        if (msg.workshop) OnlineMode.workshop = msg.workshop;
         if (msg.phase === 'lobby') {
           ensureLobbyContainer();
           renderLobby();
@@ -131,6 +138,15 @@
         toast(msg.message || 'Server error', 6000);
         break;
     }
+  }
+
+  // Project Mode: bring this browser's workshop cards to the table (the same
+  // pack a local game is created with). The room merges every player's.
+  function shareWorkshop() {
+    const on = window.AscentFlags && window.AscentFlags.isOn('projectMode') && window.AscentWorkshop;
+    if (!on) return;
+    const { pack } = window.AscentWorkshop.contentPack();
+    if (pack) send({ type: 'share_content', pack });
   }
 
   // -------------------------------------------------------------------------
@@ -155,6 +171,7 @@
       <div class="ol-message" id="ol-message">Connecting…</div>
       <div class="ol-seats" id="ol-seats"></div>
       <div class="ol-character-pick" id="ol-character-pick"></div>
+      <div class="ol-workshop" id="ol-workshop" data-testid="online-workshop" hidden></div>
       <div class="ol-controls" id="ol-controls"></div>
     `;
     if (setup && setup.parentNode) setup.parentNode.insertBefore(lobby, setup);
@@ -235,9 +252,11 @@
       if (isMine) card.classList.add('mine');
       if (takenByOther) card.classList.add('taken');
       card.disabled = takenByOther;
+      if (c.custom) card.classList.add('custom');
       card.innerHTML = `
         <div class="ol-char-name">${escapeHtml(c.name)}</div>
         <div class="ol-char-passive">${escapeHtml(c.passive?.name || '')}</div>
+        ${c.custom ? `<div class="ol-char-tag custom">Workshop${c.by ? ` · ${escapeHtml(c.by)}` : ''}</div>` : ''}
         ${isMine ? '<div class="ol-char-tag">Your pick</div>' : ''}
         ${takenByOther ? '<div class="ol-char-tag taken">Taken</div>' : ''}
       `;
@@ -245,6 +264,7 @@
       grid.appendChild(card);
     });
     charHost.appendChild(grid);
+    renderWorkshop();
 
     // Host controls
     const ctlHost = document.getElementById('ol-controls');
@@ -286,6 +306,22 @@
       startBtn.onclick = () => send({ type: 'start_game' });
       ctlHost.appendChild(startBtn);
     }
+  }
+
+  // The table's workshop cards (Project Mode), and any of mine left out.
+  function renderWorkshop() {
+    const host = document.getElementById('ol-workshop');
+    if (!host) return;
+    const { cards = [], dropped = [] } = OnlineMode.workshop || {};
+    const mine = dropped.filter(d => d.by === OnlineMode.me.username);
+    host.hidden = cards.length === 0 && mine.length === 0;
+    if (host.hidden) { host.innerHTML = ''; return; }
+    const KIND = { character: 'climber', route: 'route', gear: 'gear' };
+    host.innerHTML = `
+      <h3>Workshop cards at this table</h3>
+      ${cards.length ? `<ul>${cards.map(c => `<li>${escapeHtml(c.name)} <span class="ol-workshop-meta">${KIND[c.kind] || c.kind}${c.by ? ` · from ${escapeHtml(c.by)}` : ''}</span></li>`).join('')}</ul>` : ''}
+      ${mine.map(d => `<p class="ol-workshop-dropped">Left out${d.name ? ` “${escapeHtml(d.name)}”` : ''}: ${escapeHtml(d.reason)}</p>`).join('')}
+    `;
   }
 
   // -------------------------------------------------------------------------

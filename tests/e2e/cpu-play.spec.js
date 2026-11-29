@@ -61,7 +61,10 @@ test('during a CPU turn the board is locked and says who is climbing', async ({ 
   const errors = collectPageErrors(page);
   const dialogs = collectDialogs(page);
   await seedPageRandom(page, 616);
-  await setCpuDelay(page, 1500);
+  // The CPU waits (far longer than the checks below take, however slow the
+  // machine) until the test releases it, so nothing it does can be mistaken
+  // for a click that got through.
+  await setCpuDelay(page, 10 * 60_000);
   await page.goto('/index.html');
   await startGameWithCpus(page, { humanNames: ['The Iron Lung'], cpus: 1, level: 'easy' });
 
@@ -88,8 +91,14 @@ test('during a CPU turn the board is locked and says who is climbing', async ({ 
   await page.evaluate(() => restAction());
   expect(await page.evaluate(() => getGameState().events.length)).toBe(before);
 
-  // The CPU then plays its turn by itself and hands the wall back.
-  await page.evaluate(() => { window.AIA_CPU_DELAY_MS = 0; });
+  // Released, the CPU plays its turn by itself and hands the wall back. Its
+  // pending move was timed with the long pause, so start it again now.
+  await page.evaluate(() => {
+    window.AIA_CPU_DELAY_MS = 0;
+    clearTimeout(cpuTimer);
+    cpuTimer = null;
+    maybeRunCpu();
+  });
   await expect(indicator).toContainText("Player 1's turn", { timeout: 30_000 });
   const cpuMoves = await page.evaluate(() => getGameState().events
     .filter(e => e.type === 'action_chosen' && e.payload.playerNum === 2).length);

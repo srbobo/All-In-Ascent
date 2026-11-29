@@ -16,20 +16,37 @@
 //
 // Submissions are checked with validateSubmission (the card must compile) and
 // de-duplicated on their id, so a resend replaces rather than doubles one.
-// A resend keeps the review status already given.
+// A resend keeps the review status already given. New submissions are limited
+// per sender (SUBMISSIONS_PER_HOUR, default 10 an hour per IP address).
+//
+// GitHub issues (the review queue): when GITHUB_ISSUES_TOKEN is set, each
+// submission is also filed as an issue on GITHUB_REPO (default
+// srbobo/All-In-Ascent), built by engine/showcase.js submissionIssue. A resend
+// updates its open issue, or files a new one if the old was closed. The POST
+// answers { ok, id, issue: { number, url } } (or issueError when GitHub
+// refused; the submission is stored either way). The designer approves an
+// issue by labelling it `showcase-approved`, and .github/workflows/showcase.yml
+// publishes the card to showcase/.
 //
 // Access (optional; set with `npx wrangler secret put <NAME>`):
+//   GITHUB_ISSUES_TOKEN     — a fine-grained GitHub token with Issues: read and
+//                             write on the repository, and nothing else.
 //   SUBMISSIONS_READ_TOKEN  — when set, GET needs ?token=<value> (review.html
 //                             asks for it once and remembers it in the browser).
 //   SUBMISSIONS_ADMIN_TOKEN — PATCH and DELETE need ?token=<value>; without it
 //                             they are off.
 
 import { validateSubmission, SUBMISSION_STATUSES } from '../engine/content.js';
+import { submissionIssue } from '../engine/showcase.js';
 
 export const SUBMISSIONS_ROOM = 'global';
 const KEY_PREFIX = 'sub:';
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_PAGE = 500;
+const RATE_PREFIX = 'rate:';
+const HOUR_MS = 60 * 60 * 1000;
+export const DEFAULT_SUBMISSIONS_PER_HOUR = 10;
+export const DEFAULT_GITHUB_REPO = 'srbobo/All-In-Ascent';
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -62,15 +79,23 @@ export const SubmissionsRoom = (Base) => class SubmissionsRoom extends Base {
       if (problem) return json({ error: problem }, 400);
       const key = KEY_PREFIX + sub.id;
       const existing = await this.ctx.storage.get(key);
+      if (!existing && !(await this.allowSender(req))) return json({ error: 'too many submissions — try again in an hour' }, 429);
       const stored = {
         schema: sub.schema, id: sub.id, kind: sub.kind, engineVersion: sub.engineVersion,
         author: sub.author || null, note: sub.note || null, definition: sub.definition,
         submittedAt: Number.isFinite(sub.submittedAt) ? sub.submittedAt : Date.now(),
         receivedAt: Date.now(),
         status: existing && SUBMISSION_STATUSES.includes(existing.status) ? existing.status : 'new',
+        ...(existing && existing.issue ? { issue: existing.issue } : {}),
       };
+      const filed = await this.fileIssue(stored, existing && existing.issue);
+      if (filed && filed.issue) stored.issue = filed.issue;
       await this.ctx.storage.put(key, stored);
-      return json({ ok: true, id: sub.id });
+      return json({
+        ok: true, id: sub.id,
+        ...(stored.issue ? { issue: stored.issue } : {}),
+        ...(filed && filed.error ? { issueError: filed.error } : {}),
+      });
     }
 
     if (req.method === 'GET') {
@@ -125,5 +150,53 @@ export const SubmissionsRoom = (Base) => class SubmissionsRoom extends Base {
     }
 
     return json({ error: 'method not allowed' }, 405);
+  }
+
+  // At most SUBMISSIONS_PER_HOUR new submissions an hour from one address.
+  async allowSender(req) {
+    const perHour = Number(this.env?.SUBMISSIONS_PER_HOUR) || DEFAULT_SUBMISSIONS_PER_HOUR;
+    const who = req.headers.get('cf-connecting-ip') || 'unknown';
+    const key = RATE_PREFIX + who;
+    const now = Date.now();
+    const recent = ((await this.ctx.storage.get(key)) || []).filter(t => now - t < HOUR_MS);
+    if (recent.length >= perHour) return false;
+    await this.ctx.storage.put(key, [...recent, now]);
+    return true;
+  }
+
+  // File (or update) the submission's GitHub issue. Returns null when issues
+  // are off, { issue: { number, url } } or { error }.
+  async fileIssue(sub, previous) {
+    const token = this.env?.GITHUB_ISSUES_TOKEN;
+    if (!token) return null;
+    const api = `https://api.github.com/repos/${this.env.GITHUB_REPO || DEFAULT_GITHUB_REPO}/issues`;
+    const { title, body, labels } = submissionIssue(sub);
+    const call = (url, method, payload) => fetch(url, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': '2022-11-28',
+        'user-agent': 'all-in-ascent-submissions',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    try {
+      // A resend updates its issue while the designer has not closed it.
+      if (previous && previous.number) {
+        const res = await call(`${api}/${previous.number}`, 'PATCH', { title, body });
+        if (res.ok) {
+          const issue = await res.json();
+          if (issue.state === 'open') return { issue: { number: issue.number, url: issue.html_url } };
+        }
+      }
+      const res = await call(api, 'POST', { title, body, labels });
+      if (!res.ok) return { error: `GitHub answered ${res.status}` };
+      const issue = await res.json();
+      return { issue: { number: issue.number, url: issue.html_url } };
+    } catch (err) {
+      return { error: `GitHub could not be reached: ${err.message}` };
+    }
   }
 };

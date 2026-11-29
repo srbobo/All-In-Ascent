@@ -28,6 +28,8 @@ const SITE = [
   ...readdirSync(root).filter(f => /\.(html|js)$/.test(f) && !NOT_SITE.has(f)),
   'design',
   'online',
+  // The community showcase's index (showcase.html loads showcase/index.js).
+  'showcase/index.js',
   ...readdirSync(join(root, 'engine'))
     .filter(f => f.endsWith('.js') && !/^(test|build)-/.test(f))
     .map(f => `engine/${f}`),

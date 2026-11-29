@@ -20,6 +20,18 @@
 //   - Username + password are tracked per connection; usernames must be unique
 //     within the room.
 //
+// Workshop content (Project Mode, engine/content.js):
+//   - Each player whose browser has Project Mode on shares their workshop
+//     (`share_content` with a raw content pack) in the lobby. The room merges
+//     every seated player's workshop with the engine (mergeContentPacks): the
+//     same card brought twice is kept once, a clashing one is left out and
+//     the lobby says why. Every player may pick any custom climber at the
+//     table, and the game is created with the merged pack (createGame
+//     ({ content })), exactly as local play creates one from a single
+//     workshop. A player leaving the lobby takes their cards with them.
+//   - Games with workshop content are experiments: no telemetry, as in local
+//     play.
+//
 // Bots:
 //   - Host can add a CPU (Easy / Medium / Hard, engine/cpu.js — the same
 //     ladder local play uses) in any open seat from the lobby.
@@ -35,6 +47,7 @@
 import { createGame } from '../engine/state.js';
 import { getLegalActions, applyAction, isTerminal } from '../engine/engine.js';
 import { CHARACTERS } from '../engine/data.js';
+import { compileContentPack, mergeContentPacks, hasCustomContent } from '../engine/content.js';
 import { isWellFormedStatShift, canUseStatShift, GRIT_RULES } from '../engine/helpers.js';
 import { buildMatchRecord } from '../engine/match-record.js';
 import { buildReplayRecord } from '../engine/replay-record.js';
@@ -43,6 +56,9 @@ import { CPU_LEVELS, CPU_MODEL, START_RATING, cpuLevel, cpuRating, cpuSeed, crea
 import { RATING_MIN, RATING_MAX } from '../engine/player-profile.js';
 
 const MAX_SEATS = 4;
+// A shared workshop is a few KB; anything far bigger is refused.
+const MAX_CONTENT_BYTES = 128 * 1024;
+const NO_CONTENT = Object.freeze({ pack: null, cards: [], dropped: [], characters: {} });
 // Pause between bot moves so humans can read what happened. Headless runs set
 // BOT_MOVE_DELAY_MS=0: Node tests in the process environment (party/_smoke.js),
 // the Worker as a var (party/_worker-test.js, or .dev.vars for `wrangler dev`).
@@ -68,6 +84,9 @@ export const GameRoom = (Base) => class GameRoom extends Base {
     this.finishedAt = null;
     this.botAgents = {};             // seat → CPU agent (engine/cpu.js)
     this.botRunning = false;         // re-entrancy guard for bot loop
+    // The table's workshop content, merged from every seat's shared pack
+    // (seat.content): { pack, cards, dropped, characters (compiled, by key) }.
+    this.content = NO_CONTENT;
   }
 
   // ------------------------------------------------------------------
@@ -150,6 +169,7 @@ export const GameRoom = (Base) => class GameRoom extends Base {
     if (this.phase === 'lobby') {
       const idx = this.seats.indexOf(seat);
       this.seats[idx] = null;
+      if (seat.content) this.syncContent();
     }
     this.broadcastLobby();
   }
@@ -172,10 +192,34 @@ export const GameRoom = (Base) => class GameRoom extends Base {
           conn.send(JSON.stringify({ type: 'error', message: 'character already chosen' }));
           return;
         }
-        if (msg.characterKey && !CHARACTERS[msg.characterKey]) return;
+        if (msg.characterKey && !CHARACTERS[msg.characterKey] && !this.content.characters[msg.characterKey]) return;
         seat.characterKey = msg.characterKey || null;
         this.broadcastLobby();
         break;
+
+      // The player's workshop (Project Mode), as a raw content pack, or null
+      // to take it back. It must compile on its own; the table merges it.
+      case 'share_content': {
+        if (this.phase !== 'lobby' || !seat || seat.isBot) return;
+        let pack = msg.pack || null;
+        if (pack) {
+          let problem = null;
+          if (JSON.stringify(pack).length > MAX_CONTENT_BYTES) problem = 'it is too large';
+          else {
+            const compiled = compileContentPack(pack);
+            if (!compiled.ok) problem = compiled.errors[0].message;
+            else if (!hasCustomContent(compiled.value)) pack = null;
+          }
+          if (problem) {
+            conn.send(JSON.stringify({ type: 'error', message: `Your workshop could not come to this table: ${problem}` }));
+            pack = null;
+          }
+        }
+        seat.content = pack;
+        this.syncContent();
+        this.broadcastLobby();
+        break;
+      }
 
       case 'add_bot':
         if (!isHost || this.phase !== 'lobby') return;
@@ -240,6 +284,40 @@ export const GameRoom = (Base) => class GameRoom extends Base {
     };
   }
 
+  // Merge the seated players' workshops (in seat order) into the table's
+  // content, and clear any pick of a custom climber that left with its owner.
+  syncContent() {
+    const entries = this.seats.filter(s => s && !s.isBot && s.content).map(s => ({ owner: s.username, pack: s.content }));
+    if (!entries.length) {
+      this.content = NO_CONTENT;
+    } else {
+      const merged = mergeContentPacks(entries);
+      const compiled = compileContentPack(merged.pack);
+      const usable = compiled.ok && hasCustomContent(compiled.value);
+      this.content = {
+        pack: usable ? merged.pack : null,
+        cards: usable ? merged.cards : [],
+        dropped: merged.dropped,
+        characters: usable ? compiled.value.characters : {},
+      };
+    }
+    for (const s of this.seats) {
+      if (s && s.characterKey && !CHARACTERS[s.characterKey] && !this.content.characters[s.characterKey]) s.characterKey = null;
+    }
+  }
+
+  // Every climber a seat may pick: the printed ones, then the table's
+  // workshop climbers with who brought them.
+  characterChoices() {
+    const printed = Object.keys(CHARACTERS).map(k => ({ key: k, name: CHARACTERS[k].name, passive: CHARACTERS[k].passive }));
+    const custom = Object.values(this.content.characters).map(c => ({
+      key: c.key, name: c.name, archetype: c.archetype, custom: true,
+      passive: { name: c.specialAbility.name, description: c.specialAbility.description },
+      by: (this.content.cards.find(x => x.kind === 'character' && x.key === c.key) || {}).owner || null,
+    }));
+    return [...printed, ...custom];
+  }
+
   sendWelcome(conn, username, isHost) {
     conn.send(JSON.stringify({
       type: 'welcome',
@@ -263,6 +341,12 @@ export const GameRoom = (Base) => class GameRoom extends Base {
         characterKey: s.characterKey,
         connected: s.connected,
       })),
+      characters: this.characterChoices(),
+      // The table's workshop cards and any left out, with who brought them.
+      workshop: {
+        cards: this.content.cards.map(c => ({ kind: c.kind, name: c.name, by: c.owner })),
+        dropped: this.content.dropped.map(d => ({ kind: d.kind, name: d.name, by: d.owner, reason: d.reason })),
+      },
     };
     this.broadcast(JSON.stringify(payload));
   }
@@ -293,6 +377,7 @@ export const GameRoom = (Base) => class GameRoom extends Base {
       seed,
       characterKeys: orderedSeats.map(s => s.characterKey),
       rules: GRIT_RULES,
+      ...(this.content.pack ? { content: this.content.pack } : {}),
     });
     this.state = state;
     this.events = events.slice();
@@ -306,6 +391,7 @@ export const GameRoom = (Base) => class GameRoom extends Base {
         botDifficulty: s.isBot ? (s.botDifficulty || 'easy') : null,
         characterKey: s.characterKey,
       })),
+      ...(this.content.pack ? { workshop: this.content.cards.map(c => ({ kind: c.kind, name: c.name, by: c.owner })) } : {}),
     });
 
     // Set up bot agents for bot seats, by difficulty level (engine/cpu.js),
@@ -440,6 +526,9 @@ export const GameRoom = (Base) => class GameRoom extends Base {
   // The match record (dashboard) and the replay record (every move, for the
   // learning bot) share one id, so they can be joined.
   async recordMatch() {
+    // Games with workshop content are experiments, not balance data (as in
+    // local play, game.js recordLocalGame).
+    if (this.state.content) return;
     const telemetry = await this.telemetry();
     if (!telemetry) return;
     const meta = {

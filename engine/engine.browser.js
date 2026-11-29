@@ -1,4 +1,4 @@
-// AUTO-GENERATED FROM engine/{rng,telemetry,version,content,helpers,state,engine,stats,match-record,replay-record,observe,planner-model,planner-weights,value-model,value-weights,planner,cpu,player-profile}.js — DO NOT EDIT BY HAND.
+// AUTO-GENERATED FROM engine/{rng,telemetry,version,content,helpers,state,engine,stats,match-record,replay-record,showcase,observe,planner-model,planner-weights,value-model,value-weights,planner,cpu,player-profile}.js — DO NOT EDIT BY HAND.
 //
 // Regenerate with: node engine/build-browser.js
 // The rules engine as one classic script, so local play (game.js) runs the
@@ -1059,6 +1059,62 @@ function compileContentPack(raw) {
   return { ok: errors.length === 0, errors, value: errors.length ? null : pack };
 }
 
+// Several workshops as one pack, for a table where each player brings their
+// own cards (online play: party/game.js `share_content`). `entries` is
+// [{ owner, pack }] in seat order, each pack raw as createGame takes it.
+//
+// A card identical to one already at the table (two players who added the
+// same showcase climber) is kept once. A different card under a name the
+// table already has, a card past the pack limits, or a workshop that does not
+// compile is left out and reported. Returns:
+//   { pack:    raw pack (lists) of every card kept — createGame({ content }),
+//     cards:   [{ kind, key, name, owner }] in the order kept,
+//     dropped: [{ owner, kind, name, reason }] }
+// Identity: a climber's key, a route's wall + name, a gear card's name.
+function mergeContentPacks(entries) {
+  const pack = { schema: CONTENT_SCHEMA, characters: [], routes: [], gear: [] };
+  const cards = [];
+  const dropped = [];
+  const seen = new Map(); // `${kind}:${id}` → JSON of the compiled card
+  const lists = { character: pack.characters, route: pack.routes, gear: pack.gear };
+  const limit = { character: LIMITS.charactersPerPack, route: LIMITS.routesPerPack, gear: LIMITS.gearPerPack };
+  const compilers = { character: compileCharacter, route: compileRoute, gear: compileGear };
+  const identity = { character: v => v.key, route: v => `${v.area}:${v.name}`, gear: v => v.name };
+  for (const { owner = null, pack: raw } of entries || []) {
+    if (!raw) continue;
+    const whole = compileContentPack(raw);
+    if (!whole.ok) {
+      dropped.push({ owner, kind: 'pack', name: null, reason: `workshop left out: ${whole.errors[0].message}` });
+      continue;
+    }
+    const byKind = {
+      character: Array.isArray(raw.characters) ? raw.characters : Object.values(raw.characters || {}),
+      route: Array.isArray(raw.routes) ? raw.routes
+        : AREAS.flatMap(a => ((raw.routes || {})[a] || []).map(r => ({ ...r, area: r.area || a }))),
+      gear: Array.isArray(raw.gear) ? raw.gear : Object.values(raw.gear || {}),
+    };
+    for (const kind of CONTENT_KINDS) {
+      for (const def of byKind[kind]) {
+        const value = compilers[kind](def).value;
+        const id = `${kind}:${identity[kind](value)}`;
+        const sig = JSON.stringify(value);
+        if (seen.has(id)) {
+          if (seen.get(id) !== sig) dropped.push({ owner, kind, name: value.name, reason: `another player brought a different "${value.name}"` });
+          continue;
+        }
+        if (lists[kind].length >= limit[kind]) {
+          dropped.push({ owner, kind, name: value.name, reason: `the table already has ${limit[kind]} workshop ${kind === 'character' ? 'climbers' : kind === 'route' ? 'routes' : 'gear cards'}` });
+          continue;
+        }
+        seen.set(id, sig);
+        lists[kind].push(def);
+        cards.push({ kind, key: kind === 'character' ? value.key : null, name: value.name, owner });
+      }
+    }
+  }
+  return { pack, cards, dropped };
+}
+
 // =============================================================================
 // LOOKUPS — the printed deck plus a pack's additions
 // =============================================================================
@@ -1191,7 +1247,7 @@ function validateSubmission(sub) {
   return null;
 }
 
-return { CONTENT_SCHEMA, SUBMISSION_SCHEMA, CONTENT_KINDS, STATS, AREAS, ROUTE_VOCAB, GEAR_CATEGORIES, PORTRAITS, ACCENTS, LIMITS, gradeBandOf, CONDITIONS, EFFECTS, SCOPES, describeCondition, describeEffect, describeRule, describeRules, compileRules, rulesHash, slugKey, CHARACTER_LIMITS, compileCharacter, ROUTE_LIMITS, defaultRouteGrit, compileRoute, GEAR_LIMITS, compileGear, emptyContentPack, hasCustomContent, compileContentPack, characterTemplate, routesForArea, allRoutes, gearPool, findGear, activeRules, rulesSignature, ruleEffects, effectSum, hasEffect, describeAppliedClimbRules, SUBMISSION_STATUSES, validateSubmission };
+return { CONTENT_SCHEMA, SUBMISSION_SCHEMA, CONTENT_KINDS, STATS, AREAS, ROUTE_VOCAB, GEAR_CATEGORIES, PORTRAITS, ACCENTS, LIMITS, gradeBandOf, CONDITIONS, EFFECTS, SCOPES, describeCondition, describeEffect, describeRule, describeRules, compileRules, rulesHash, slugKey, CHARACTER_LIMITS, compileCharacter, ROUTE_LIMITS, defaultRouteGrit, compileRoute, GEAR_LIMITS, compileGear, emptyContentPack, hasCustomContent, compileContentPack, mergeContentPacks, characterTemplate, routesForArea, allRoutes, gearPool, findGear, activeRules, rulesSignature, ruleEffects, effectSum, hasEffect, describeAppliedClimbRules, SUBMISSION_STATUSES, validateSubmission };
 })();
 
 // ---- engine/helpers.js ----
@@ -4743,6 +4799,212 @@ function replayRecordState(record) {
 return { REPLAY_RECORD_SCHEMA, REPLAY_MAX_BYTES, buildReplayRecord, validateReplayRecord, replayRecordState };
 })();
 
+// ---- engine/showcase.js ----
+const __showcase = (function () {
+'use strict';
+const { CONTENT_KINDS, validateSubmission, compileCharacter, compileRoute, compileGear, describeRules, slugKey } = __content;
+// The community showcase: player-made cards the designer has approved.
+//
+// The path a card takes:
+//   1. A player submits a workshop card (project.html). The submissions party
+//      (party/submissions.js) stores it and, when GITHUB_ISSUES_TOKEN is set,
+//      files it as a GitHub issue built by submissionIssue(): a readable
+//      summary for review plus the submission JSON in a fenced block.
+//   2. The designer reviews the issue and adds the APPROVE_LABEL label. The
+//      GitHub Action (.github/workflows/showcase.yml) runs
+//      engine/build-showcase.js --publish, which reads the issue back with
+//      parseSubmissionIssue(), checks the card against this engine, writes
+//      showcase/<kind dir>/<id>.json (showcaseEntry) and regenerates the
+//      index, then opens a pull request.
+//   3. Merged and deployed, showcase.html lists every card from the index
+//      (showcase/index.js, a classic script so the page works from file://)
+//      and adds any of them to the player's workshop, to play locally or
+//      bring to an online table.
+//
+// Everything here is pure; the Node build script and the Worker use it, and
+// the browser bundle exposes it on window.AscentEngine.
+
+
+
+const SHOWCASE_SCHEMA = 'aia-showcase/1';
+const SUBMISSION_LABEL = 'submission';
+const APPROVE_LABEL = 'showcase-approved';
+const KIND_DIRS = Object.freeze({ character: 'characters', route: 'routes', gear: 'gear' });
+const KIND_LABELS = Object.freeze({ character: 'Climber', route: 'Route', gear: 'Gear' });
+const AREA_LABELS = { bouldering: 'Bouldering', topRope: 'Top Rope', leadClimbing: 'Lead' };
+const BLOCK_TAG = 'aia-submission';
+
+function compileCard(kind, definition) {
+  if (kind === 'character') return compileCharacter(definition);
+  if (kind === 'route') return compileRoute(definition);
+  if (kind === 'gear') return compileGear(definition);
+  return { ok: false, errors: [{ path: 'kind', message: `unknown kind "${kind}"` }], value: null };
+}
+
+// One line of what a card does, from its compiled value.
+function cardSummary(kind, value) {
+  if (!value) return '';
+  if (kind === 'route') {
+    return `${AREA_LABELS[value.area] || value.area} · ${value.grade} · ${value.routeType} · STR ${value.strength} TEC ${value.technique} FOC ${value.focus} FLX ${value.flexibility} · ${value.time} Time, ${value.endurance} END · ${(value.rollEffect || []).length} dice${value.tag ? ` · ${value.tag}` : ''}`;
+  }
+  const rules = describeRules(value.rules || []) || 'No special rules.';
+  if (kind === 'gear') return `${value.category} · ${value.gritCost} Grit · level ${value.prerequisiteLevel}+ · ${rules}`;
+  const s = value.startingStats || {};
+  return `STR ${s.strength} TEC ${s.technique} FOC ${s.focus} FLX ${s.flexibility} · ${value.startingEndurance} END · ${rules}`;
+}
+
+// =============================================================================
+// THE GITHUB ISSUE
+// =============================================================================
+
+// A player's text, safe to show in markdown: one line, no @mentions (a zero
+// width space after @ stops GitHub notifying anyone), markdown and HTML
+// characters escaped.
+function plainMarkdown(s, max = 500) {
+  return String(s ?? '')
+    .slice(0, max)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\\`*_{}[\]()#+!|~]/g, c => `\\${c}`)
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/@/g, '@\u200b')
+    .trim();
+}
+
+// A code fence longer than any run of backticks inside the text.
+function fenceFor(text) {
+  const runs = String(text).match(/`+/g) || [];
+  return '`'.repeat(Math.max(3, ...runs.map(r => r.length + 1)));
+}
+
+// The issue the submissions party files for a submission:
+// { title, body, labels }. The body ends with the submission as JSON, which
+// parseSubmissionIssue reads back (so the designer may correct it in the
+// issue before approving).
+function submissionIssue(sub) {
+  const compiled = compileCard(sub.kind, sub.definition);
+  const name = (compiled.value && compiled.value.name) || (sub.definition && sub.definition.name) || '(unnamed)';
+  const author = sub.author ? plainMarkdown(sub.author, 40) : 'anonymous';
+  const kindLabel = KIND_LABELS[sub.kind] || sub.kind;
+  const title = `${kindLabel}: ${String(name).replace(/[\r\n]+/g, ' ').replace(/@/g, '@\u200b')} by ${String(sub.author || 'anonymous').replace(/[\r\n]+/g, ' ').replace(/@/g, '@\u200b')}`.slice(0, 200);
+  const json = JSON.stringify(sub, null, 2);
+  const fence = fenceFor(json);
+  const lines = [
+    `A player sent this ${kindLabel.toLowerCase()} from the Project Mode workshop.`,
+    '',
+    '| | |',
+    '|---|---|',
+    `| Kind | ${kindLabel} |`,
+    `| Name | ${plainMarkdown(name, 60)} |`,
+    `| From | ${author} |`,
+    `| Rules engine | ${plainMarkdown(sub.engineVersion, 20)} |`,
+    `| Submission | \`${String(sub.id).replace(/`/g, '')}\` |`,
+    '',
+    `**What it does:** ${compiled.ok ? plainMarkdown(cardSummary(sub.kind, compiled.value), 2000) : `does not compile: ${plainMarkdown(compiled.errors[0].message)}`}`,
+    '',
+  ];
+  if (sub.definition && sub.definition.description) lines.push(`**Description:** ${plainMarkdown(sub.definition.description, 240)}`, '');
+  if (sub.note) lines.push('**Note from the player:**', '', `> ${plainMarkdown(sub.note, 500)}`, '');
+  lines.push(
+    `To publish it on the community showcase, add the \`${APPROVE_LABEL}\` label: a GitHub Action checks the card against the current rules engine and opens a pull request that adds it to \`showcase/\`. You may edit the JSON below first. To turn it down, close the issue.`,
+    '',
+    '<details><summary>Card definition (read by the Action)</summary>',
+    '',
+    `${fence}json ${BLOCK_TAG}`,
+    json,
+    fence,
+    '',
+    '</details>',
+  );
+  return { title, body: lines.join('\n'), labels: [SUBMISSION_LABEL] };
+}
+
+// The submission inside an issue body: { ok, submission } or { ok: false, error }.
+function parseSubmissionIssue(body) {
+  const m = String(body || '').match(new RegExp(`^(\`{3,})json ${BLOCK_TAG}[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n\\1[ \\t]*$`, 'm'));
+  if (!m) return { ok: false, error: `no \`json ${BLOCK_TAG}\` block in the issue` };
+  let sub;
+  try { sub = JSON.parse(m[2]); } catch (e) { return { ok: false, error: `the card definition is not valid JSON: ${e.message}` }; }
+  const problem = validateSubmission(sub);
+  if (problem) return { ok: false, error: `the card cannot be published: ${problem}` };
+  return { ok: true, submission: sub };
+}
+
+// =============================================================================
+// SHOWCASE ENTRIES AND THE INDEX
+// =============================================================================
+
+// The file id of a card: a climber's key without "custom-", else its name as
+// a slug.
+function showcaseId(kind, value) {
+  const key = kind === 'character' ? value.key : slugKey(value.name);
+  return key.replace(/^custom-/, '');
+}
+
+function showcasePath(entry) {
+  return `${KIND_DIRS[entry.kind]}/${entry.id}.json`;
+}
+
+// The record stored at showcase/<kind dir>/<id>.json for an approved
+// submission. `issue` is the GitHub issue number, `approvedAt` a date string.
+function showcaseEntry(sub, { issue = null, approvedAt = null } = {}) {
+  const compiled = compileCard(sub.kind, sub.definition);
+  if (!compiled.ok) throw new Error(`does not compile: ${compiled.errors[0].message}`);
+  return {
+    schema: SHOWCASE_SCHEMA,
+    id: showcaseId(sub.kind, compiled.value),
+    kind: sub.kind,
+    name: compiled.value.name,
+    author: sub.author || null,
+    note: sub.note || null,
+    engineVersion: sub.engineVersion,
+    submissionId: sub.id,
+    issue,
+    approvedAt,
+    definition: sub.definition,
+  };
+}
+
+// Null when the entry is well-formed and its card compiles with this engine,
+// else the reason.
+function validateShowcaseEntry(entry) {
+  if (!entry || typeof entry !== 'object') return 'not an object';
+  if (entry.schema !== SHOWCASE_SCHEMA) return 'unknown schema';
+  if (!CONTENT_KINDS.includes(entry.kind)) return 'bad kind';
+  if (typeof entry.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(entry.id)) return 'bad id';
+  const compiled = compileCard(entry.kind, entry.definition);
+  if (!compiled.ok) return `does not compile: ${compiled.errors[0].path}: ${compiled.errors[0].message}`;
+  if (compiled.value.name !== entry.name) return `name "${entry.name}" does not match the card ("${compiled.value.name}")`;
+  if (showcaseId(entry.kind, compiled.value) !== entry.id) return `id "${entry.id}" does not match the card`;
+  return null;
+}
+
+// Why `entry` cannot join `entries`, or null. Two cards of a kind may not
+// share a name (the game would refuse them together); the same issue may
+// replace its own earlier entry.
+function showcaseConflict(entries, entry) {
+  const clash = entries.find(e => e.kind === entry.kind && (e.id === entry.id || e.name.toLowerCase() === entry.name.toLowerCase()));
+  if (!clash) return null;
+  if (clash.issue != null && clash.issue === entry.issue) return null;
+  return `the showcase already has a ${KIND_LABELS[entry.kind].toLowerCase()} called "${clash.name}"${clash.issue != null ? ` (issue #${clash.issue})` : ''}`;
+}
+
+const KIND_ORDER = { character: 0, route: 1, gear: 2 };
+
+// Every entry, in a stable order (climbers, routes, gear; then by name).
+function buildShowcaseIndex(entries) {
+  const cards = [...entries].sort((a, b) => (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return { schema: SHOWCASE_SCHEMA, cards };
+}
+
+// showcase/index.js: the index as a classic script (window.AIA_SHOWCASE).
+function showcaseIndexScript(index) {
+  return '// Generated by engine/build-showcase.js from showcase/*/*.json — do not edit.\n'
+    + `window.AIA_SHOWCASE = ${JSON.stringify(index, null, 1)};\n`;
+}
+
+return { SHOWCASE_SCHEMA, SUBMISSION_LABEL, APPROVE_LABEL, KIND_DIRS, KIND_LABELS, compileCard, cardSummary, plainMarkdown, submissionIssue, parseSubmissionIssue, showcaseId, showcasePath, showcaseEntry, validateShowcaseEntry, showcaseConflict, buildShowcaseIndex, showcaseIndexScript };
+})();
+
 // ---- engine/observe.js ----
 const __observe = (function () {
 'use strict';
@@ -6476,6 +6738,7 @@ return {
   emptyContentPack: __content.emptyContentPack,
   hasCustomContent: __content.hasCustomContent,
   compileContentPack: __content.compileContentPack,
+  mergeContentPacks: __content.mergeContentPacks,
   characterTemplate: __content.characterTemplate,
   routesForArea: __content.routesForArea,
   allRoutes: __content.allRoutes,
@@ -6577,6 +6840,23 @@ return {
   buildReplayRecord: __replay_record.buildReplayRecord,
   validateReplayRecord: __replay_record.validateReplayRecord,
   replayRecordState: __replay_record.replayRecordState,
+  SHOWCASE_SCHEMA: __showcase.SHOWCASE_SCHEMA,
+  SUBMISSION_LABEL: __showcase.SUBMISSION_LABEL,
+  APPROVE_LABEL: __showcase.APPROVE_LABEL,
+  KIND_DIRS: __showcase.KIND_DIRS,
+  KIND_LABELS: __showcase.KIND_LABELS,
+  compileCard: __showcase.compileCard,
+  cardSummary: __showcase.cardSummary,
+  plainMarkdown: __showcase.plainMarkdown,
+  submissionIssue: __showcase.submissionIssue,
+  parseSubmissionIssue: __showcase.parseSubmissionIssue,
+  showcaseId: __showcase.showcaseId,
+  showcasePath: __showcase.showcasePath,
+  showcaseEntry: __showcase.showcaseEntry,
+  validateShowcaseEntry: __showcase.validateShowcaseEntry,
+  showcaseConflict: __showcase.showcaseConflict,
+  buildShowcaseIndex: __showcase.buildShowcaseIndex,
+  showcaseIndexScript: __showcase.showcaseIndexScript,
   OBSERVATION_SCHEMA: __observe.OBSERVATION_SCHEMA,
   observe: __observe.observe,
   observeText: __observe.observeText,

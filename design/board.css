@@ -586,6 +586,12 @@ main { padding: var(--sp-5) var(--gutter) var(--sp-7); }
 .ol-char-name { font-family: var(--font-display); font-weight: 800; font-size: var(--fs-md); }
 .ol-char-passive { font-size: var(--fs-sm); }
 .ol-char-tag { font-family: var(--font-mono); font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.1em; }
+.ol-char-card.custom { border-style: dashed; }
+.ol-workshop { padding: var(--sp-3) var(--sp-4); border-radius: var(--r-md); background: var(--paper-deep); font-size: var(--fs-sm); }
+.ol-workshop h3 { margin: 0 0 var(--sp-2); font-family: var(--font-display); font-size: var(--fs-md); }
+.ol-workshop ul { margin: 0; padding-left: 1.2em; }
+.ol-workshop-meta { color: var(--ink-soft); }
+.ol-workshop-dropped { margin: var(--sp-2) 0 0; color: var(--bad-text); }
 .ol-toast { position: fixed; left: 50%; bottom: var(--gutter); transform: translateX(-50%); z-index: 3000; padding: var(--sp-3) var(--sp-5); border-radius: var(--r-pill); background: var(--ink); color: var(--chalk); font-weight: 700; box-shadow: var(--shadow-panel); }
 .ol-toast.hidden { display: none; }
 

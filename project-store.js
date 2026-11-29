@@ -11,6 +11,8 @@
 //   AscentWorkshop.get(kind, id)
 //   AscentWorkshop.contentPack()         → { pack, errors }: every card that compiles, as one pack
 //   AscentWorkshop.submission(kind, def, { author, note }) → a submission record (engine/content.js)
+//   AscentWorkshop.addFromShowcase(entry) → the workshop card for a showcase card (showcase.html)
+//   AscentWorkshop.hasFromShowcase(entry) → whether it is already in the workshop
 //
 // The compiler is the engine's (window.AscentEngine, from engine/engine.browser.js).
 
@@ -76,12 +78,26 @@
     return out;
   }
 
+  // Workshop bookkeeping kept on a card, never part of its definition.
+  const BOOKKEEPING = ['workshopId', 'savedAt', 'submittedAt', 'submissionId', 'issueUrl', 'reviewOf', 'showcaseOf'];
+
   // Strip workshop bookkeeping before handing a card to the engine.
   function definitionOf(card) {
     const def = { ...card };
-    delete def.workshopId;
-    delete def.savedAt;
+    for (const k of BOOKKEEPING) delete def[k];
     return def;
+  }
+
+  // A card from the community showcase (showcase.html), added once: adding it
+  // again refreshes the same workshop card. `entry` is a showcase entry
+  // (engine/showcase.js showcaseEntry).
+  function addFromShowcase(entry) {
+    const existing = load()[listOf(entry.kind)].find(x => x.showcaseOf === `${entry.kind}:${entry.id}`);
+    return save(entry.kind, { ...entry.definition, showcaseOf: `${entry.kind}:${entry.id}`, ...(existing ? { workshopId: existing.workshopId } : {}) });
+  }
+
+  function hasFromShowcase(entry) {
+    return load()[listOf(entry.kind)].some(x => x.showcaseOf === `${entry.kind}:${entry.id}`);
   }
 
   // Every card in the workshop that compiles, as one pack for createGame.
@@ -125,5 +141,5 @@
     };
   }
 
-  window.AscentWorkshop = { load, save, remove, get, replaceAll, definitionOf, contentPack, submission, KINDS, STORAGE_KEY };
+  window.AscentWorkshop = { load, save, remove, get, replaceAll, definitionOf, contentPack, submission, addFromShowcase, hasFromShowcase, KINDS, STORAGE_KEY };
 })();
