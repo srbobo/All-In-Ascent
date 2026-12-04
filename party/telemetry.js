@@ -25,10 +25,23 @@
 //   TELEMETRY_READ_TOKEN  — when set, GET needs ?token=<value> (the dashboard
 //                           asks for it once and remembers it in the browser).
 //   TELEMETRY_ADMIN_TOKEN — DELETE needs ?token=<value>; without it DELETE is off.
+//
+// Slack (optional; see DEPLOY.md → "Slack notifications"):
+//   SLACK_WEBHOOK_URL   — when set, every NEW match record of a real game (not
+//                         mode 'sim') is posted to that Slack channel, worded by
+//                         engine/notify.js, at most SLACK_MAX_PER_HOUR (default 30)
+//                         an hour. A resend of the same id posts nothing.
+//   sendDigest(now)     — posts the last 24 hours' games (nothing when there were
+//                         none). The Worker's cron trigger calls it over RPC
+//                         (party/server.js → scheduled); to try it by hand:
+//   POST /parties/telemetry/global?digest=1&token=<TELEMETRY_ADMIN_TOKEN>
+//   SITE_URL            — where the game is served, for the dashboard link.
 
 import { validateMatchRecord } from '../engine/match-record.js';
 import { validateReplayRecord, REPLAY_MAX_BYTES } from '../engine/replay-record.js';
 import { CHARACTERS } from '../engine/data.js';
+import { shouldNotifyMatch, matchNotification, digestNotification } from '../engine/notify.js';
+import { postToSlack } from './slack.js';
 
 export const TELEMETRY_ROOM = 'global';
 // What each kind of record is stored under, how big a body may be, how many
@@ -38,6 +51,8 @@ const KINDS = {
   replay: { prefix: 'replay:', maxBytes: REPLAY_MAX_BYTES, maxPage: 100, validate: validateReplayRecord },
 };
 const KNOWN_CHARACTERS = new Set(Object.keys(CHARACTERS));
+const SLACK_HOUR_PREFIX = 'slack:hour:';
+const SLACK_DEFAULT_PER_HOUR = 30;
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -64,6 +79,13 @@ export const TelemetryRoom = (Base) => class TelemetryRoom extends Base {
     if (!kind) return json({ error: 'kind must be match or replay' }, 400);
     const KEY_PREFIX = kind.prefix;
 
+    if (req.method === 'POST' && url.searchParams.has('digest')) {
+      if (!env.TELEMETRY_ADMIN_TOKEN || url.searchParams.get('token') !== env.TELEMETRY_ADMIN_TOKEN) {
+        return json({ error: 'admin token required' }, 401);
+      }
+      return json(await this.sendDigest());
+    }
+
     if (req.method === 'POST') {
       const text = await req.text();
       if (text.length > kind.maxBytes) return json({ error: 'record too large' }, 413);
@@ -71,7 +93,11 @@ export const TelemetryRoom = (Base) => class TelemetryRoom extends Base {
       try { record = JSON.parse(text); } catch { return json({ error: 'body is not JSON' }, 400); }
       const problem = kind.validate(record, KNOWN_CHARACTERS);
       if (problem) return json({ error: problem }, 400);
+      // Only a game's first record is announced: the store de-duplicates on id.
+      const announce = kind === KINDS.match && !!env.SLACK_WEBHOOK_URL && shouldNotifyMatch(record)
+        && (await this.ctx.storage.get(KEY_PREFIX + record.id)) === undefined;
       await this.ctx.storage.put(KEY_PREFIX + record.id, { ...record, receivedAt: Date.now() });
+      if (announce) await this.inBackground(this.announceMatch(record));
       return json({ ok: true, id: record.id });
     }
 
@@ -119,5 +145,49 @@ export const TelemetryRoom = (Base) => class TelemetryRoom extends Base {
     }
 
     return json({ error: 'method not allowed' }, 405);
+  }
+
+  // Let `promise` finish after the response is sent (the Workers runtime keeps
+  // the Durable Object alive for it); without waitUntil, wait for it here.
+  async inBackground(promise) {
+    if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(promise);
+    else await promise;
+  }
+
+  // Post one finished game to Slack, unless this hour's cap is reached (the
+  // telemetry endpoint is open to any browser, so the cap keeps a flood of
+  // records from flooding the channel too; the digest still counts them).
+  async announceMatch(record, now = Date.now()) {
+    const env = this.env || {};
+    const cap = Number(env.SLACK_MAX_PER_HOUR) > 0 ? Number(env.SLACK_MAX_PER_HOUR) : SLACK_DEFAULT_PER_HOUR;
+    const hourKey = SLACK_HOUR_PREFIX + new Date(now).toISOString().slice(0, 13);
+    const sent = (await this.ctx.storage.get(hourKey)) || 0;
+    if (sent >= cap) return { ok: false, capped: true };
+    const old = [...(await this.ctx.storage.list({ prefix: SLACK_HOUR_PREFIX })).keys()].filter(k => k !== hourKey);
+    if (old.length) await this.ctx.storage.delete(old);
+    await this.ctx.storage.put(hourKey, sent + 1);
+    return postToSlack(env.SLACK_WEBHOOK_URL, matchNotification(record, { siteUrl: env.SITE_URL || null }));
+  }
+
+  // Every stored match record, oldest key first.
+  async allMatchRecords() {
+    const out = [];
+    let startAfter = null;
+    for (;;) {
+      const page = await this.ctx.storage.list({ prefix: KINDS.match.prefix, limit: 1000, ...(startAfter ? { startAfter } : {}) });
+      for (const [key, value] of page) { out.push(value); startAfter = key; }
+      if (page.size < 1000) return out;
+    }
+  }
+
+  // The daily digest: the games of the 24 hours before `now`. Called by the
+  // Worker's cron trigger over RPC (party/server.js) and by POST ?digest=1.
+  async sendDigest(now = Date.now()) {
+    const env = this.env || {};
+    if (!env.SLACK_WEBHOOK_URL) return { posted: false, reason: 'SLACK_WEBHOOK_URL is not set' };
+    const payload = digestNotification(await this.allMatchRecords(), { now, siteUrl: env.SITE_URL || null });
+    if (!payload) return { posted: false, reason: 'no games in the last 24 hours' };
+    const res = await postToSlack(env.SLACK_WEBHOOK_URL, payload);
+    return res.ok ? { posted: true } : { posted: false, reason: `slack answered ${res.status}` };
   }
 };

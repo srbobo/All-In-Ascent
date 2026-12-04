@@ -8,6 +8,9 @@
 // and the Project Mode review queue (party/submissions.js) at
 // /parties/submissions/<room>.
 //
+// It stands in for the Slack incoming webhook too: the telemetry party posts
+// its messages to POST /__slack, and GET /__slack lists every one received.
+//
 //   node tests/e2e/serve.js [port]
 
 import http from 'node:http';
@@ -26,8 +29,13 @@ const TYPES = {
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 
+const SLACK_SITE_URL = 'https://site.test';
+const slackMessages = [];
 const PARTIES = {
-  telemetry: { Room: TelemetryRoom(TestServer), env: { TELEMETRY_ADMIN_TOKEN: 'e2e-admin' }, storage: createMemoryStorage(), rooms: new Map() },
+  telemetry: {
+    Room: TelemetryRoom(TestServer),
+    env: { TELEMETRY_ADMIN_TOKEN: 'e2e-admin', SLACK_WEBHOOK_URL: `http://localhost:${PORT}/__slack`, SLACK_MAX_PER_HOUR: '1000', SITE_URL: SLACK_SITE_URL },
+    storage: createMemoryStorage(), rooms: new Map() },
   submissions: { Room: SubmissionsRoom(TestServer), env: { SUBMISSIONS_ADMIN_TOKEN: 'e2e-admin', SUBMISSIONS_PER_HOUR: '1000' }, storage: createMemoryStorage(), rooms: new Map() },
 };
 function partyRoom(party, id) {
@@ -46,7 +54,23 @@ async function serveParty(req, res, party, roomId) {
   res.end(Buffer.from(await response.arrayBuffer()));
 }
 
+async function serveSlack(req, res) {
+  if (req.method === 'POST') {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    slackMessages.push(JSON.parse(Buffer.concat(chunks).toString()));
+    res.writeHead(200);
+    return res.end('ok');
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ siteUrl: SLACK_SITE_URL, messages: slackMessages }));
+}
+
 http.createServer((req, res) => {
+  if (req.url.split('?')[0] === '/__slack') {
+    serveSlack(req, res).catch(err => { res.writeHead(500); res.end(String(err)); });
+    return;
+  }
   const party = req.url.match(/^\/parties\/(telemetry|submissions)\/([^/?]+)/);
   if (party) {
     serveParty(req, res, party[1], decodeURIComponent(party[2])).catch(err => { res.writeHead(500); res.end(String(err)); });

@@ -10,8 +10,15 @@ export class TestServer {
   constructor({ name, env = {}, storage = createMemoryStorage() } = {}) {
     this.name = name;
     this.env = env;
-    this.ctx = { storage };
+    // waitUntil collects background work (e.g. the telemetry room's Slack
+    // post); settled() waits for all of it.
+    this.pending = [];
+    this.ctx = { storage, waitUntil: (p) => { this.pending.push(Promise.resolve(p)); } };
     this.connections = new Map();
+  }
+
+  async settled() {
+    while (this.pending.length) await Promise.all(this.pending.splice(0));
   }
 
   // Track a fake connection ({ id, send(), close() }) so broadcasts reach it.

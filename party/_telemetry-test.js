@@ -16,6 +16,7 @@ import { buildReplayRecord, replayRecordState, REPLAY_RECORD_SCHEMA } from '../e
 import { CPU_MODEL, epsilonForRating } from '../engine/cpu.js';
 import { RATING_MAX } from '../engine/player-profile.js';
 import { createPlannerAgent } from '../sim/agents/planner.js';
+import { matchNotification, digestNotification } from '../engine/notify.js';
 
 const results = [];
 function check(label, cond, detail) {
@@ -224,6 +225,94 @@ const record = buildMatchRecord(game5, { id: 'local-test-0001', mode: 'local', s
   let threw = false;
   try { await game.recordMatch(); } catch { threw = true; }
   check('no telemetry party: recordMatch is a no-op', !threw);
+}
+
+// ---------------------------------------------------------------------------
+// Slack: each new real game is announced once; the digest on demand.
+// ---------------------------------------------------------------------------
+{
+  const HOOK = 'https://hooks.slack.test/services/T/B/x';
+  const sent = [];
+  let slackStatus = 200;
+  let slackThrows = false;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) !== HOOK) return realFetch(url, init);
+    if (slackThrows) throw new Error('network down');
+    sent.push(JSON.parse(init.body));
+    return new Response('ok', { status: slackStatus });
+  };
+  const realError = console.error;
+  console.error = () => {}; // the failure cases below log on purpose
+  try {
+    const env = { SLACK_WEBHOOK_URL: HOOK, SITE_URL: 'https://site.test', TELEMETRY_ADMIN_TOKEN: 'adm1n' };
+    const { room, storage } = makeTelemetry(env);
+    const now = Date.now();
+    const local = { ...record, id: 'local-slack-1', mode: 'local', startedAt: now - 600000, finishedAt: now - 60000 };
+    await post(room, local);
+    await room.settled();
+    check('slack: a new local game is announced once, worded by the engine',
+      sent.length === 1 && JSON.stringify(sent[0]) === JSON.stringify(matchNotification(local, { siteUrl: 'https://site.test' })));
+    await post(room, local);
+    await room.settled();
+    check('slack: a resend of the same id is not announced again', sent.length === 1);
+    const online = { ...local, id: 'online-slack-1', mode: 'online' };
+    await post(room, online);
+    await room.settled();
+    check('slack: an online game is announced too', sent.length === 2 && sent[1].text.includes('online game'));
+    await post(room, { ...local, id: 'sim-slack-1', mode: 'sim' });
+    await post(room, buildReplayRecord(game5, { id: 'local-slack-replay', mode: 'local' }), '?kind=replay');
+    await room.settled();
+    check('slack: simulator records and replay records are not announced', sent.length === 2);
+
+    slackStatus = 500;
+    const failed500 = await post(room, { ...local, id: 'local-slack-500' });
+    await room.settled();
+    slackThrows = true;
+    const failedNet = await post(room, { ...local, id: 'local-slack-net' });
+    await room.settled();
+    slackThrows = false;
+    slackStatus = 200;
+    check('slack: a Slack error or outage never loses the record',
+      failed500.status === 200 && failedNet.status === 200
+      && storage.data.has('match:local-slack-500') && storage.data.has('match:local-slack-net'));
+
+    const before = sent.length;
+    const capped = makeTelemetry({ ...env, SLACK_MAX_PER_HOUR: '3' });
+    for (let i = 0; i < 5; i++) await post(capped.room, { ...local, id: `local-cap-${i}` });
+    await capped.room.settled();
+    check('slack: at most SLACK_MAX_PER_HOUR messages an hour; the rest are still stored',
+      sent.length - before === 3 && [...capped.storage.data.keys()].filter(k => k.startsWith('match:')).length === 5);
+    const stale = makeTelemetry(env);
+    await stale.storage.put('slack:hour:2020-01-01T00', 99);
+    await post(stale.room, { ...local, id: 'local-new-hour' });
+    await stale.room.settled();
+    check('slack: a new hour starts a new count and drops the old one',
+      sent.length - before === 4 && !stale.storage.data.has('slack:hour:2020-01-01T00'));
+
+    const quiet = makeTelemetry({ SITE_URL: 'https://site.test' });
+    await post(quiet.room, { ...local, id: 'local-no-hook' });
+    await quiet.room.settled();
+    check('slack: nothing is sent without SLACK_WEBHOOK_URL', sent.length - before === 4);
+    check('slack: digest without SLACK_WEBHOOK_URL posts nothing', (await quiet.room.sendDigest()).posted === false);
+
+    const refused = await room.onRequest(new Request(`${URL_BASE}?digest=1&token=wrong`, { method: 'POST' }));
+    check('digest: POST ?digest=1 needs the admin token', refused.status === 401 && sent.length - before === 4);
+    const n = sent.length;
+    const ok = await (await room.onRequest(new Request(`${URL_BASE}?digest=1&token=adm1n`, { method: 'POST' }))).json();
+    const stored = [...storage.data].filter(([k]) => k.startsWith('match:')).map(([, v]) => v);
+    check('digest: POST ?digest=1 with the token posts the engine\'s digest', ok.posted === true && sent.length === n + 1
+      && sent[n].text === digestNotification(stored, { now: Date.now(), siteUrl: 'https://site.test' }).text
+      && sent[n].text === 'All In Ascent: 4 games finished in the last 24 hours.', sent[n]?.text);
+    const fixed = await room.sendDigest(now);
+    check('digest: sendDigest(now) posts exactly digestNotification(records, now)', fixed.posted === true
+      && JSON.stringify(sent[n + 1]) === JSON.stringify(digestNotification(stored, { now, siteUrl: 'https://site.test' })));
+    const empty = await room.sendDigest(now + 10 * 864e5);
+    check('digest: a day with no games posts nothing', empty.posted === false && /no games/.test(empty.reason) && sent.length === n + 2);
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = realError;
+  }
 }
 
 const failed = results.filter(r => !r.pass);

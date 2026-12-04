@@ -67,6 +67,7 @@ const nodeGlobals = {
   crypto: 'readonly',   // Web Crypto (Workers + Node 19+ global): randomUUID
   Buffer: 'readonly',
   AbortController: 'readonly',
+  AbortSignal: 'readonly', // Workers + Node global: party/slack.js times out its webhook post
   structuredClone: 'readonly',
   WebSocket: 'readonly', // Node 22+ global: party/_worker-test.js plays over one
   TextEncoder: 'readonly',

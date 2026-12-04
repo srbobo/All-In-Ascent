@@ -10,6 +10,9 @@
 //
 // Static files (online.html, index.html, the dashboard, …) are served by
 // Workers static assets (wrangler.jsonc → assets) before this Worker runs.
+//
+// The cron trigger (wrangler.jsonc → triggers) asks the telemetry room to post
+// the daily Slack digest (party/telemetry.js sendDigest), over RPC.
 
 import { Server, routePartykitRequest, getServerByName } from 'partyserver';
 import { GameRoom } from './game.js';
@@ -29,5 +32,13 @@ export class Submissions extends SubmissionsRoom(Server) {}
 export default {
   async fetch(request, env) {
     return (await routePartykitRequest(request, env)) || new Response('Not found', { status: 404 });
+  },
+
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil((async () => {
+      const telemetry = await getServerByName(env.Telemetry, TELEMETRY_ROOM);
+      const result = await telemetry.sendDigest(controller.scheduledTime);
+      console.log('daily digest', JSON.stringify(result));
+    })());
   },
 };

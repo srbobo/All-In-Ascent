@@ -4,7 +4,8 @@
 //   npm run online:deploy   → npx wrangler deploy
 //
 // Secrets (LOG_WEBHOOK_URL, TELEMETRY_READ_TOKEN, TELEMETRY_ADMIN_TOKEN,
-// SUBMISSIONS_READ_TOKEN, SUBMISSIONS_ADMIN_TOKEN, GITHUB_ISSUES_TOKEN) are set with
+// SUBMISSIONS_READ_TOKEN, SUBMISSIONS_ADMIN_TOKEN, GITHUB_ISSUES_TOKEN,
+// SLACK_WEBHOOK_URL, and optionally SLACK_MAX_PER_HOUR) are set with
 // `npx wrangler secret put <NAME>`; for local dev put them in .dev.vars.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -38,6 +39,17 @@
   },
   "assets": {
     "directory": ".site"
+  },
+
+  // Where the game is served: the Slack messages link to its dashboard.
+  "vars": {
+    "SITE_URL": "https://all-in-ascent.all-in-ascent.workers.dev"
+  },
+
+  // The daily Slack digest (party/server.js → scheduled), 14:00 UTC:
+  // 9am US Eastern in winter, 10am in summer (cron runs in UTC).
+  "triggers": {
+    "crons": ["0 14 * * *"]
   },
 
   "dev": {

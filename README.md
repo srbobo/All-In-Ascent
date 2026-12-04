@@ -135,6 +135,7 @@ For playability in digital format:
 - `engine/engine.browser.js` - The engine bundled for the browser (generated; do not edit)
 - `online-mode.js`, `online.html`, `backend.js`, `party/` - Online play: browser client and the PartyServer Worker on Cloudflare (`party/server.js`, configured by `wrangler.jsonc`; see DEPLOY.md)
 - `dashboard.html`, `dashboard.js`, `telemetry-client.js`, `party/telemetry.js` - Designer telemetry: anonymous match records of finished games and the dashboard that reads them (see DEPLOY.md)
+- `engine/notify.js`, `party/slack.js` - Slack notifications: a message per finished game and a daily digest, worded by the engine from the match records (see DEPLOY.md → "Slack notifications")
 - `project.html`, `project.js`, `project-store.js`, `engine/content.js`, `review.html`, `review.js`, `party/submissions.js`, `flags.js` - Project Mode (feature flag): the workshop where players build climbers, route cards and gear from rule elements, the review queue for submitted cards, and the feature flags
 - `showcase.html`, `showcase.js`, `showcase/`, `engine/showcase.js`, `engine/build-showcase.js`, `.github/workflows/showcase.yml` - the community showcase: submissions become GitHub issues, the `showcase-approved` label publishes a card to `showcase/`, and the page lists every approved card to add to a workshop (setup: DEPLOY.md → Community showcase)
 - `sim/`, `analysis/` - Bot playtests and balance reports
