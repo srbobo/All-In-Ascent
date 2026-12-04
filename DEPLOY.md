@@ -156,6 +156,57 @@ curl -X DELETE "https://all-in-ascent.YOUR-SUBDOMAIN.workers.dev/parties/telemet
 curl -X DELETE "https://all-in-ascent.YOUR-SUBDOMAIN.workers.dev/parties/telemetry/global?id=<record id>&token=ADMIN_TOKEN"
 ```
 
+### Slack notifications
+
+The telemetry room can post finished games to a Slack channel, through a
+Slack **incoming webhook**. No AI is involved: the messages are worded by
+`engine/notify.js` from the match records, and every number matches the
+dashboard (`engine/match-report.js`).
+
+- **Each finished game** (local and online, humans or CPUs; simulator records
+  are skipped) gets one message as soon as its match record arrives: the
+  winner, the standings with Level and milestones, rounds, length, who played
+  (humans / CPU levels), the engine version, the record id and a link to the
+  dashboard. A resent record never posts twice, and at most
+  `SLACK_MAX_PER_HOUR` (default 30) are posted an hour. The telemetry endpoint
+  is open to any browser, so this cap stops someone flooding the channel. The
+  digest still counts every game.
+- **A daily digest** at 14:00 UTC (9am US Eastern in winter, 10am in summer;
+  `wrangler.jsonc → triggers.crons`) covers the games of the last 24 hours:
+  how many and in which mode, human vs CPU seats, average rounds and median
+  length, the climbers with the most wins and their fair-share win index, and
+  the all-time total. It posts nothing on a day without games.
+
+One-time setup:
+
+1. On https://api.slack.com/apps choose **Create New App → From scratch**, name
+   it (e.g. "All In Ascent") and pick your workspace.
+2. Under **Incoming Webhooks**, switch them on, click **Add New Webhook to
+   Workspace** and choose the channel.
+3. Copy the webhook URL (`https://hooks.slack.com/services/…`). It is a
+   secret: anyone holding it can post to the channel, so never commit it.
+4. Store it and deploy (the cron trigger and the `SITE_URL` var ship with the
+   deploy):
+
+```bash
+npx wrangler secret put SLACK_WEBHOOK_URL
+# optional: change the hourly cap on per-game messages (default 30)
+npx wrangler secret put SLACK_MAX_PER_HOUR
+npm run online:deploy
+```
+
+Try it without waiting for the cron (needs `TELEMETRY_ADMIN_TOKEN`). The
+answer says whether a digest was posted, or why not:
+
+```bash
+curl -X POST "https://all-in-ascent.YOUR-SUBDOMAIN.workers.dev/parties/telemetry/global?digest=1&token=ADMIN_TOKEN"
+```
+
+For local dev, put `SLACK_WEBHOOK_URL=…` in `.dev.vars` (gitignored) and run
+`npm run online:dev`. Every game you finish at http://127.0.0.1:1999/ then
+posts to the channel. Without the secret nothing is sent. To move the digest,
+edit the cron expression in `wrangler.jsonc` (UTC) and deploy.
+
 ### Project Mode review queue
 
 Cards built in Project Mode (`project.html`, behind the `projectMode` feature

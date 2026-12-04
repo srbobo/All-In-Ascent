@@ -9,6 +9,7 @@ import { test, expect } from '@playwright/test';
 import { buildMatchRecord } from '../../engine/match-record.js';
 import { buildReplayRecord } from '../../engine/replay-record.js';
 import { aggregateMatches } from '../../engine/match-report.js';
+import { matchNotification } from '../../engine/notify.js';
 import { createGame } from '../../engine/state.js';
 import { getLegalActions, applyAction } from '../../engine/engine.js';
 import { GRIT_RULES } from '../../engine/helpers.js';
@@ -64,6 +65,16 @@ test('a finished local game posts the engine\'s match record', async ({ page, re
   expect(record.startedAt).toBeLessThanOrEqual(record.finishedAt);
   expect(record.players.every(p => p.controller === 'human')).toBe(true);
 
+  // The telemetry party announced it to Slack once, worded by the engine
+  // (tests/e2e/serve.js stands in for the webhook at /__slack).
+  const announced = async () => {
+    const { messages } = await (await request.get('/__slack')).json();
+    return messages.filter(m => JSON.stringify(m).includes(`\`${id}\``));
+  };
+  await expect.poll(async () => (await announced()).length).toBe(1);
+  const { siteUrl } = await (await request.get('/__slack')).json();
+  expect((await announced())[0]).toEqual(asJson(matchNotification(stored, { siteUrl })));
+
   // Its replay record (every move, for the learning CPU) shares the id.
   expect((await replayPosted).status()).toBe(200);
   const replays = (await (await request.get(`${TELEMETRY}?kind=replay&records=1`)).json()).records;
@@ -81,6 +92,7 @@ test('a finished local game posts the engine\'s match record', async ({ page, re
   await page.locator('#turnIndicator').getByRole('button', { name: 'Game summary ▸' }).click();
   await page.waitForTimeout(300);
   expect(more).toBe(0);
+  expect(await announced()).toHaveLength(1);
   expect(errors).toEqual([]);
 });
 

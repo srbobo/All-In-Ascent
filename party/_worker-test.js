@@ -1,12 +1,14 @@
 // Integration test for the deployed Worker: boots wrangler.jsonc in workerd
 // (the Cloudflare runtime, locally, via wrangler's unstable_dev) and checks
 // what the Node tests cannot — the routing, the Durable Object bindings, the
-// static site and the GameRoom → telemetry call through getServerByName. One
-// online game is played over a real WebSocket, the human seat by the planner
-// bot. Not deployed.
+// static site, the GameRoom → telemetry call through getServerByName, the
+// Slack webhook post and the cron trigger's digest (over Durable Object RPC).
+// One online game is played over a real WebSocket, the human seat by the
+// planner bot; a local HTTP server stands in for Slack. Not deployed.
 //
 //   node party/_worker-test.js   (npm run test:party)
 
+import http from 'node:http';
 import { unstable_dev } from 'wrangler';
 import { createPlannerAgent } from '../sim/agents/planner.js';
 
@@ -16,12 +18,30 @@ function check(name, pass, detail = '') {
   console.log(`${pass ? '  ok ' : 'FAIL '} ${name}${pass || !detail ? '' : ` — ${detail}`}`);
 }
 
+// Stand-in for the Slack incoming webhook: keeps every message posted to it.
+const slack = [];
+const slackServer = http.createServer((req, res) => {
+  const chunks = [];
+  req.on('data', c => chunks.push(c));
+  req.on('end', () => {
+    try { slack.push(JSON.parse(Buffer.concat(chunks).toString())); } catch { slack.push(null); }
+    res.writeHead(200);
+    res.end('ok');
+  });
+});
+await new Promise(r => slackServer.listen(0, '127.0.0.1', r));
+const SLACK_URL = `http://127.0.0.1:${slackServer.address().port}/services/test`;
+const waitFor = async (cond) => {
+  for (let i = 0; i < 50 && !cond(); i++) await new Promise(r => setTimeout(r, 100));
+  return cond();
+};
+
 const worker = await unstable_dev('party/server.js', {
   config: 'wrangler.jsonc',
-  vars: { BOT_MOVE_DELAY_MS: '0' },
+  vars: { BOT_MOVE_DELAY_MS: '0', SLACK_WEBHOOK_URL: SLACK_URL, SITE_URL: 'https://site.test' },
+  experimental: { disableExperimentalWarning: true, testScheduled: true },
   persist: false,
   logLevel: 'warn',
-  experimental: { disableExperimentalWarning: true },
 });
 
 try {
@@ -80,8 +100,20 @@ try {
   check('GameRoom records the match in the telemetry room', count === 1, `count ${count}`);
   const logs = await (await worker.fetch(`/parties/main/${room}?logs=1`)).json();
   check('GameRoom keeps the game log in its storage', logs.length === 1);
+
+  // Slack: the finished online game was announced once, worded by the engine.
+  check('the finished online game is posted to Slack once', await waitFor(() => slack.length >= 1) && slack.length === 1
+    && /won a 2-player online game|2-player online game ended/.test(slack[0]?.text || '')
+    && JSON.stringify(slack[0].blocks).includes('https://site.test/dashboard.html'), JSON.stringify(slack[0])?.slice(0, 200));
+
+  // The cron trigger posts the daily digest through the telemetry room.
+  const cron = await worker.fetch('/__scheduled?cron=0+14+*+*+*');
+  check('the cron trigger runs', cron.status === 200, `status ${cron.status}`);
+  check('the cron trigger posts the daily digest', await waitFor(() => slack.length >= 2)
+    && slack[1]?.text === 'All In Ascent: 1 game finished in the last 24 hours.', slack[1]?.text);
 } finally {
   await worker.stop();
+  slackServer.close();
 }
 
 const failed = results.filter(r => !r.pass);
